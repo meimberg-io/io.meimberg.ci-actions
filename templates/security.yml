@@ -1,0 +1,52 @@
+name: Security checks
+
+# Secret and dependency scanning. gitleaks is the merge gate (fails on a leaked
+# secret, on every branch and PR). All findings are additionally reported to the
+# central DefectDojo (dojo.meimberg.io) from the default branch only, best-effort
+# — a DefectDojo outage never turns this workflow red. See
+# meimberg-io/io.meimberg.ci-actions.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Scan the committed files for secrets
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f dir /repo --redact --no-banner --report-format json --report-path /repo/gitleaks-report.json --exit-code 1
+
+      - name: Report secret findings to DefectDojo
+        if: always()
+        uses: meimberg-io/io.meimberg.ci-actions/.github/actions/defectdojo-import@v1
+        env:
+          DEFECTDOJO_TOKEN: ${{ secrets.DEFECTDOJO_API_TOKEN }}
+        with:
+          scan-type: Gitleaks Scan
+          report: gitleaks-report.json
+
+  dependencies:
+    # Dependency audit has no gate value on a PR and is only reported from the
+    # default branch, so it runs on default-branch pushes only.
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Audit dependencies and report to DefectDojo
+        uses: meimberg-io/io.meimberg.ci-actions/.github/actions/dependency-audit@v1
+        env:
+          DEFECTDOJO_TOKEN: ${{ secrets.DEFECTDOJO_API_TOKEN }}

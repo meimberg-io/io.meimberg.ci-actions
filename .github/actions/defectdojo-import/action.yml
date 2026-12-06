@@ -1,0 +1,90 @@
+name: DefectDojo import
+description: >-
+  Best-effort upload of a single scan report to the central DefectDojo
+  (POST /api/v2/reimport-scan/). Uploads only from the repository's default
+  branch; never fails the build on a DefectDojo problem.
+
+inputs:
+  scan-type:
+    description: DefectDojo parser name, e.g. "Gitleaks Scan", "SARIF".
+    required: true
+  report:
+    description: Path to the report file to upload.
+    required: true
+  product-type:
+    description: DefectDojo product type the product is created under.
+    required: false
+    default: Application Code
+  product-suffix:
+    description: >-
+      Suffix appended to the product name (the repository name), to keep
+      several reports of the same scan type in one repository apart.
+    required: false
+    default: ""
+  defectdojo-url:
+    description: Base URL of the DefectDojo instance.
+    required: false
+    default: https://dojo.meimberg.io
+  minimum-severity:
+    description: Lowest severity DefectDojo imports.
+    required: false
+    default: Info
+
+runs:
+  using: composite
+  steps:
+    - name: Upload report to DefectDojo
+      shell: bash
+      run: |
+        set -uo pipefail
+
+        default_branch="${{ github.event.repository.default_branch }}"
+        if [ "${{ github.ref_name }}" != "${default_branch}" ]; then
+          echo "::notice::Not on the default branch (${default_branch}); skipping DefectDojo upload of '${{ inputs.scan-type }}'."
+          exit 0
+        fi
+        if [ -z "${DEFECTDOJO_TOKEN:-}" ]; then
+          echo "::notice::DEFECTDOJO_TOKEN is not set; skipping DefectDojo upload of '${{ inputs.scan-type }}'. Set the DEFECTDOJO_API_TOKEN secret to enable it."
+          exit 0
+        fi
+
+        report="${{ inputs.report }}"
+        if [ ! -s "${report}" ]; then
+          echo "::notice::Report '${report}' is missing or empty; nothing to upload for '${{ inputs.scan-type }}'."
+          exit 0
+        fi
+
+        product="${GITHUB_REPOSITORY##*/}${{ inputs.product-suffix }}"
+        engagement="${default_branch}"
+
+        # reimport-scan with auto_create_context deduplicates against the previous
+        # run and closes findings a new scan no longer reports. The token's value is
+        # masked by Actions and never printed here.
+        code=$(curl -sS --max-time 120 -o dd-response.json -w '%{http_code}' \
+          -H "Authorization: Token ${DEFECTDOJO_TOKEN}" \
+          --form-string "scan_type=${{ inputs.scan-type }}" \
+          -F 'auto_create_context=true' \
+          --form-string "product_type_name=${{ inputs.product-type }}" \
+          --form-string "product_name=${product}" \
+          --form-string "engagement_name=${engagement}" \
+          -F 'active=true' \
+          -F 'verified=false' \
+          --form-string "minimum_severity=${{ inputs.minimum-severity }}" \
+          -F "file=@${report};type=application/json" \
+          "${{ inputs.defectdojo-url }}/api/v2/reimport-scan/" 2>/dev/null) || code="000"
+
+        case "${code}" in
+          200|201)
+            echo "DefectDojo: '${{ inputs.scan-type }}' uploaded for ${product} (HTTP ${code})."
+            ;;
+          403)
+            echo "::warning::DefectDojo rejected '${{ inputs.scan-type }}' for ${product} with HTTP 403. The ci-importer account most likely lacks the API_Importer role on product type '${{ inputs.product-type }}'. Best-effort, not failing the build."
+            ;;
+          *)
+            echo "::warning::DefectDojo upload of '${{ inputs.scan-type }}' for ${product} failed (HTTP ${code}). Best-effort, not failing the build."
+            head -c 800 dd-response.json 2>/dev/null || true
+            echo
+            ;;
+        esac
+        rm -f dd-response.json
+        exit 0

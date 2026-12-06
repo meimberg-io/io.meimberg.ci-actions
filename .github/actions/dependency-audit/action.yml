@@ -1,0 +1,114 @@
+name: Dependency audit
+description: >-
+  Runs npm / pnpm / yarn audit over every application lockfile in the repository
+  and uploads each report to the central DefectDojo (best-effort, default branch
+  only). The colony tooling under .leafcutter/ is excluded.
+
+inputs:
+  product-type:
+    description: DefectDojo product type the product is created under.
+    required: false
+    default: Application Code
+  defectdojo-url:
+    description: Base URL of the DefectDojo instance.
+    required: false
+    default: https://dojo.meimberg.io
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node and package managers
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: '24'
+
+    - name: Audit dependencies and report to DefectDojo
+      shell: bash
+      run: |
+        set -uo pipefail
+        corepack enable >/dev/null 2>&1 || true
+
+        default_branch="${{ github.event.repository.default_branch }}"
+        on_default=false
+        [ "${{ github.ref_name }}" = "${default_branch}" ] && on_default=true
+        product_base="${GITHUB_REPOSITORY##*/}"
+        dd_url="${{ inputs.defectdojo-url }}"
+        product_type="${{ inputs.product-type }}"
+
+        upload() { # $1 scan_type, $2 report file, $3 product suffix
+          if ! $on_default; then
+            echo "::notice::Not on the default branch (${default_branch}); skipping DefectDojo upload of '$1'."
+            return 0
+          fi
+          if [ -z "${DEFECTDOJO_TOKEN:-}" ]; then
+            echo "::notice::DEFECTDOJO_TOKEN is not set; skipping DefectDojo upload of '$1'."
+            return 0
+          fi
+          [ -s "$2" ] || { echo "::notice::No findings report for '$1' at $2; skipping."; return 0; }
+          local code
+          code=$(curl -sS --max-time 120 -o /tmp/dd-response.json -w '%{http_code}' \
+            -H "Authorization: Token ${DEFECTDOJO_TOKEN}" \
+            --form-string "scan_type=$1" \
+            -F 'auto_create_context=true' \
+            --form-string "product_type_name=${product_type}" \
+            --form-string "product_name=${product_base}$3" \
+            --form-string "engagement_name=${default_branch}" \
+            -F 'active=true' \
+            -F 'verified=false' \
+            --form-string 'minimum_severity=Info' \
+            -F "file=@$2;type=application/json" \
+            "${dd_url}/api/v2/reimport-scan/" 2>/dev/null) || code="000"
+          case "${code}" in
+            200|201) echo "DefectDojo: '$1' uploaded for ${product_base}$3 (HTTP ${code}).";;
+            403) echo "::warning::DefectDojo rejected '$1' for ${product_base}$3 (HTTP 403); ci-importer likely lacks API_Importer on '${product_type}'. Best-effort.";;
+            *) echo "::warning::DefectDojo upload of '$1' for ${product_base}$3 failed (HTTP ${code}). Best-effort."; head -c 500 /tmp/dd-response.json 2>/dev/null || true; echo;;
+          esac
+          rm -f /tmp/dd-response.json
+        }
+
+        suffix_for() { # $1 relative dir ("." or "web" or "app/foo")
+          [ "$1" = "." ] && { printf ''; return; }
+          printf ' (%s)' "$1"
+        }
+        slug_for() { echo "$1" | tr '/.' '--' | tr -cd 'A-Za-z0-9_-'; }
+
+        found_any=false
+
+        # npm: audit each package-lock.json (works against the lockfile, no install needed).
+        while IFS= read -r lf; do
+          [ -n "$lf" ] || continue
+          found_any=true
+          dir=$(dirname "$lf"); rel=${dir#./}
+          echo "::group::npm audit (${rel})"
+          out="/tmp/npm-audit-$(slug_for "$rel").json"
+          ( cd "$dir" && npm audit --json ) > "$out" 2>/dev/null || true
+          upload "NPM Audit v7+ Scan" "$out" "$(suffix_for "$rel")"
+          echo "::endgroup::"
+        done < <(find . -name package-lock.json -not -path '*/node_modules/*' -not -path './.leafcutter/*')
+
+        # pnpm
+        while IFS= read -r lf; do
+          [ -n "$lf" ] || continue
+          found_any=true
+          dir=$(dirname "$lf"); rel=${dir#./}
+          echo "::group::pnpm audit (${rel})"
+          out="/tmp/pnpm-audit-$(slug_for "$rel").json"
+          ( cd "$dir" && pnpm audit --json ) > "$out" 2>/dev/null || true
+          upload "pnpm Audit Scan" "$out" "$(suffix_for "$rel")"
+          echo "::endgroup::"
+        done < <(find . -name pnpm-lock.yaml -not -path '*/node_modules/*' -not -path './.leafcutter/*')
+
+        # yarn
+        while IFS= read -r lf; do
+          [ -n "$lf" ] || continue
+          found_any=true
+          dir=$(dirname "$lf"); rel=${dir#./}
+          echo "::group::yarn audit (${rel})"
+          out="/tmp/yarn-audit-$(slug_for "$rel").json"
+          ( cd "$dir" && yarn npm audit --json 2>/dev/null || yarn audit --json ) > "$out" 2>/dev/null || true
+          upload "Yarn Audit Scan" "$out" "$(suffix_for "$rel")"
+          echo "::endgroup::"
+        done < <(find . -name yarn.lock -not -path '*/node_modules/*' -not -path './.leafcutter/*')
+
+        $found_any || echo "::notice::No npm/pnpm/yarn lockfile found outside node_modules and .leafcutter; nothing to audit."
+        exit 0

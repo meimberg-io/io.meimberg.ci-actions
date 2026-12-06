@@ -1,0 +1,53 @@
+name: CodeQL
+
+# Static code analysis for JavaScript/TypeScript. The SARIF result is reported to
+# the central DefectDojo (dojo.meimberg.io); it is NOT uploaded to GitHub code
+# scanning, which would require GitHub Advanced Security on private repositories.
+# See meimberg-io/io.meimberg.ci-actions.
+
+on:
+  push:
+    branches: [main, master]
+  schedule:
+    - cron: '27 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        with:
+          languages: javascript-typescript
+          config: |
+            paths-ignore:
+              - .leafcutter
+              - '**/node_modules'
+
+      - name: Run CodeQL analysis
+        uses: github/codeql-action/analyze@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        with:
+          upload: false
+          output: codeql-results
+
+      - name: Locate SARIF report
+        id: sarif
+        run: echo "file=$(ls codeql-results/*.sarif 2>/dev/null | head -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Report CodeQL findings to DefectDojo
+        if: steps.sarif.outputs.file != ''
+        uses: meimberg-io/io.meimberg.ci-actions/.github/actions/defectdojo-import@v1
+        env:
+          DEFECTDOJO_TOKEN: ${{ secrets.DEFECTDOJO_API_TOKEN }}
+        with:
+          scan-type: SARIF
+          report: ${{ steps.sarif.outputs.file }}
