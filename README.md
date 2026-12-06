@@ -75,14 +75,16 @@ The canonical caller workflows are in [`templates/`](templates/):
 
 1. The `DEFECTDOJO_API_TOKEN` secret (the `ci-importer` token) on each calling
    repository. `meimberg-io` is a user account, not an org, so each of its repos
-   needs a **repository** secret; the AOC org can use one org secret:
+   needs a **repository** secret. The AOC org's plan does not offer org secrets
+   to private repositories, so `aoc-website` needs a repository secret as well:
 
    ```bash
    gh secret set DEFECTDOJO_API_TOKEN --repo meimberg-io/<repo>
-   gh secret set DEFECTDOJO_API_TOKEN --org Agentic-Organisations-Collective --visibility all
+   gh secret set DEFECTDOJO_API_TOKEN --repo Agentic-Organisations-Collective/aoc-website
    ```
 
-2. A one-time grant in DefectDojo: the `ci-importer` account needs the
-   `API_Importer` role on the product type **`Application Code`** (this OWASP
-   build has no role API). Until then, uploads return HTTP 403 — which is logged
-   as a warning and does not fail CI.
+2. A one-time grant in DefectDojo: the `ci-importer` account must be added as
+   an authorized user of the product type (shown as "Organisation") **`Application
+   Code`**. This build has no role field there and no role API; the membership is
+   the grant. Until then, uploads return HTTP 403, which is logged as a warning
+   and does not fail CI.
