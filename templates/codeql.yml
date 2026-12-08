@@ -5,11 +5,11 @@ name: CodeQL
 # scanning, which would require GitHub Advanced Security on private repositories.
 # See meimberg-io/io.meimberg.ci-actions.
 
+# Runs on the 1st and the 15th of the month and on demand, not on every push: each run costs
+# Actions minutes, and the findings wait in DefectDojo either way.
 on:
-  push:
-    branches: [main, master]
   schedule:
-    - cron: '27 3 * * 1'
+    - cron: '27 3 1,15 * *'
   workflow_dispatch:
 
 permissions:

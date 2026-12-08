@@ -1,15 +1,18 @@
 name: Security checks
 
 # Secret and dependency scanning. gitleaks is the merge gate (fails on a leaked
-# secret, on every branch and PR). All findings are additionally reported to the
+# secret, on every PR and on the default branch). All findings are additionally reported to the
 # central DefectDojo (dojo.meimberg.io) from the default branch only, best-effort
 # — a DefectDojo outage never turns this workflow red. See
 # meimberg-io/io.meimberg.ci-actions.
 
 on:
   push:
-    branches: ['**']
+    branches: [main, master]
   pull_request:
+  schedule:
+    - cron: '27 3 1,15 * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -37,8 +40,8 @@ jobs:
 
   dependencies:
     # Dependency audit has no gate value on a PR and is only reported from the
-    # default branch, so it runs on default-branch pushes only.
-    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    # default branch, so it runs on the 1st and the 15th and on demand only.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code

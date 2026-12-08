@@ -65,10 +65,12 @@ split in one place, so every app repo's `security.yml` stays identical.
 The canonical caller workflows are in [`templates/`](templates/):
 
 - [`templates/security.yml`](templates/security.yml) → `.github/workflows/security.yml`:
-  gitleaks (the secret gate, on every branch/PR) plus the dependency audit, both
-  reporting to DefectDojo from the default branch.
+  gitleaks (the secret gate, on every PR and push to the default branch) plus the
+  dependency audit on the 1st and the 15th of the month, both reporting to DefectDojo
+  from the default branch.
 - [`templates/codeql.yml`](templates/codeql.yml) → `.github/workflows/codeql.yml`:
-  CodeQL for JavaScript/TypeScript repositories; SARIF to DefectDojo (not to
+  CodeQL for JavaScript/TypeScript repositories on the 1st and the 15th of the
+  month and on demand; SARIF to DefectDojo (not to
   GitHub code scanning, which needs GitHub Advanced Security on private repos).
 
 ## Preconditions (owned by Oli)
